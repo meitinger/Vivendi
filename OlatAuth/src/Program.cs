@@ -25,6 +25,9 @@ LoggerProviderOptions.RegisterProviderOptions<EventLogSettings, EventLogLoggerPr
 builder.Services
     .Configure<Settings>(builder.Configuration.GetRequiredSection("OlatAuth"))
     .AddWindowsService(options => options.ServiceName = "VivendiOlatAuth")
+    .AddSingleton<OpenOlatClient>()
+    .AddSingleton<DatabaseClient>()
+    .AddHostedService<StagingService>()
     .AddControllers();
 WebApplication app = builder.Build();
 app.MapControllers();

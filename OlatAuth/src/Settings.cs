@@ -24,9 +24,10 @@ namespace AufBauWerk.Vivendi.OlatAuth;
 public class Settings
 {
     public string AuthProvider { get; set; } = "TOCCO";
+    public required string CommandText { get; set; }
     public required string ConnectionString { get; set; }
     public required NetworkCredential Credentials { get; set; }
-    public required string LogonUserQuery { get; set; }
     public Size MaxPortraitSize { get; set; } = new(100, 100);
     public required Uri RestApiEndpoint { get; set; }
+    public TimeSpan StagingInterval { get; set; } = TimeSpan.FromTicks(TimeSpan.TicksPerHour);
 }
