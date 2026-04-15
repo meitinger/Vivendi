@@ -33,7 +33,7 @@ internal static partial class KnownFolders
     }
 
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static unsafe partial int SHGetKnownFolderPath(in Guid id, KF_FLAG flags, nint token, out string? path);
+    private static partial int SHGetKnownFolderPath(in Guid id, KF_FLAG flags, nint token, out string? path);
 
     #endregion
 
