@@ -56,30 +56,62 @@ internal partial class Progress : IDisposable
     [LibraryImport("ole32.dll")]
     private static partial int CoCreateInstance(in Guid classId, nint unknownOuter, CLSCTX context, in Guid interfaceId, [MarshalUsing(typeof(UniqueComInterfaceMarshaller<IProgressDialog>))] out IProgressDialog ptr);
 
-    private IProgressDialog? _interface;
+    private bool _disposed = false;
+    private readonly CancellationTokenSource _cts;
+    private readonly IProgressDialog _interface;
+    private readonly Task _cancelPollTask;
 
-    public Progress() => Marshal.ThrowExceptionForHR(CoCreateInstance(typeof(Progress).GUID, 0, CLSCTX.INPROC_SERVER, typeof(IProgressDialog).GUID, out _interface));
-
-    unsafe void IDisposable.Dispose()
+    public Progress(string title, string description)
     {
-        if (_interface is not null)
+        Marshal.ThrowExceptionForHR(CoCreateInstance(typeof(Progress).GUID, 0, CLSCTX.INPROC_SERVER, typeof(IProgressDialog).GUID, out _interface));
+        try
         {
-            ((ComObject)(object)_interface).FinalRelease();
-            _interface = null;
+            _interface.SetTitle(title);
+            _interface.SetLine(1, description, compactPath: false);
+            _interface.StartProgressDialog(0, 0, PROGDLG.NOTIME | PROGDLG.NOMINIMIZE | PROGDLG.MARQUEEPROGRESS | PROGDLG.DONTDISPLAYLOCATIONS);
+            _cts = new();
+            _cancelPollTask = PollCancellation();
+        }
+        catch
+        {
+            try
+            {
+                try { _interface.StopProgressDialog(); }
+                finally { ((ComObject)(object)_interface).FinalRelease(); }
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); }
+            throw;
         }
     }
 
-    private IProgressDialog Interface => _interface ?? throw new ObjectDisposedException(nameof(IProgressDialog));
+    private async Task PollCancellation()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try { await Task.Delay(millisecondsDelay: 100, _cts.Token); }
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested) { break; }
+            if (_interface.HasUserCancelled())
+            {
+                _cts.Cancel();
+            }
+        }
+    }
 
-    public bool IsCancelled => Interface.HasUserCancelled();
+    void IDisposable.Dispose()
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            _cts.Cancel();
+            try { _cancelPollTask.Wait(); }
+            catch (AggregateException ex) { Console.Error.WriteLine(ex); }
+            _cts.Dispose();
+            try { _interface.StopProgressDialog(); }
+            finally { ((ComObject)(object)_interface).FinalRelease(); }
+        }
+    }
 
-    public string Line { set => Interface.SetLine(0, value, compactPath: false); }
+    public CancellationToken CancellationToken => _cts.Token;
 
-    public string Title { set => Interface.SetTitle(value); }
-
-    public nint Window => Win32.GetWindowFromIUnknown(Interface);
-
-    public void Hide() => Interface.StopProgressDialog();
-
-    public void Show() => Interface.StartProgressDialog(0, 0, PROGDLG.NOTIME | PROGDLG.NOMINIMIZE | PROGDLG.MARQUEEPROGRESS | PROGDLG.DONTDISPLAYLOCATIONS);
+    public nint Window => _disposed ? 0 : Win32.GetWindowFromIUnknown(_interface);
 }

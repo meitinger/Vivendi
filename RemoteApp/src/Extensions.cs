@@ -19,23 +19,24 @@
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Extensions.Msal;
 using System.Net.Http.Json;
+using System.Runtime.InteropServices;
 
 namespace AufBauWerk.Vivendi.RemoteApp;
 
 internal static partial class Extensions
 {
-    public static async Task<AuthenticationResult> AcquireTokenAsync(this IPublicClientApplication app, bool useCache, CancellationToken cancellationToken)
+    public static async Task<(AuthenticationResult Token, bool FromCache)> AcquireTokenAsync(this IPublicClientApplication app, bool useCache, CancellationToken cancellationToken)
     {
         string[] scopes = [$"{Settings.Instance.ApplicationId}/.default"];
         if (useCache)
         {
             IAccount account = (await app.GetAccountsAsync()).FirstOrDefault(PublicClientApplication.OperatingSystemAccount);
-            try { return await app.AcquireTokenSilent(scopes, account).ExecuteAsync(cancellationToken); }
+            try { return (await app.AcquireTokenSilent(scopes, account).ExecuteAsync(cancellationToken), true); }
             catch (MsalUiRequiredException) { }
         }
         try
         {
-            return await app.AcquireTokenInteractive(scopes).ExecuteAsync(cancellationToken);
+            return (await app.AcquireTokenInteractive(scopes).ExecuteAsync(cancellationToken), false);
         }
         catch (MsalClientException ex) when (ex.ErrorCode is MsalError.AuthenticationCanceledError)
         {
@@ -46,20 +47,24 @@ internal static partial class Extensions
     public static async Task<Response> CallEndpointAsync(this IPublicClientApplication app, Request request, CancellationToken cancellationToken = default)
     {
         using HttpClient client = new();
-        AuthenticationResult auth = await app.AcquireTokenAsync(useCache: true, cancellationToken);
-    Retry:
-        HttpRequestMessage requestMsg = new(HttpMethod.Post, Settings.Instance.EndpointUri);
-        requestMsg.Headers.Add("Authorization", auth.CreateAuthorizationHeader());
-        requestMsg.Content = JsonContent.Create(request, SerializerContext.Default.Request);
-        HttpResponseMessage responseMsg = await client.SendAsync(requestMsg, cancellationToken);
-        if (responseMsg.StatusCode is System.Net.HttpStatusCode.Forbidden)
+        var auth = await app.AcquireTokenAsync(useCache: true, cancellationToken);
+        for (bool isRetry = false; ; isRetry = true)
         {
-            auth = await app.AcquireTokenAsync(useCache: false, cancellationToken);
-            goto Retry;
+            using HttpRequestMessage requestMsg = new(HttpMethod.Post, Settings.Instance.EndpointUri);
+            requestMsg.Headers.Add("Authorization", auth.Token.CreateAuthorizationHeader());
+            requestMsg.Content = JsonContent.Create(request, SerializerContext.Default.Request);
+            using HttpResponseMessage responseMsg = await client.SendAsync(requestMsg, cancellationToken);
+            if (responseMsg.StatusCode is System.Net.HttpStatusCode.Forbidden && !isRetry && auth.FromCache)
+            {
+                // NOTE: If the endpoint returns forbidden, the token is valid but the user is not allowed to access Vivendi.
+                //       Give the user a chance to provide a different account if the previous attempt originated from cache.
+                auth = await app.AcquireTokenAsync(useCache: false, cancellationToken);
+                continue;
+            }
+            responseMsg.EnsureSuccessStatusCode();
+            Response? response = await responseMsg.Content.ReadFromJsonAsync(SerializerContext.Default.Response, cancellationToken);
+            return response ?? throw new InvalidDataException();
         }
-        responseMsg.EnsureSuccessStatusCode();
-        Response? response = await responseMsg.Content.ReadFromJsonAsync(SerializerContext.Default.Response, cancellationToken);
-        return response ?? throw new InvalidDataException();
     }
 
     public static async Task<IPublicClientApplication> EnableTokenCacheAsync(this IPublicClientApplication app)
@@ -68,27 +73,5 @@ internal static partial class Extensions
         MsalCacheHelper cache = await MsalCacheHelper.CreateAsync(properties);
         cache.RegisterCache(app.UserTokenCache);
         return app;
-    }
-
-    public static async Task<T?> RunCancellableTaskAsync<T>(this IPublicClientApplication app, Progress progress, Func<IPublicClientApplication, CancellationToken, Task<T>> getter)
-    {
-        using CancellationTokenSource cancellation = new();
-        Task<T> task = getter(app, cancellation.Token);
-        while (true)
-        {
-            using CancellationTokenSource timeout = new(millisecondsDelay: 100);
-            try
-            {
-                return await task.WaitAsync(timeout.Token);
-            }
-            catch (OperationCanceledException ex) when (ex.CancellationToken == timeout.Token)
-            {
-                if (progress.IsCancelled) { cancellation.Cancel(); }
-            }
-            catch (OperationCanceledException ex) when (ex.CancellationToken == cancellation.Token)
-            {
-                return default;
-            }
-        }
     }
 }

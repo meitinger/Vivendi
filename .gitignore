@@ -3,5 +3,4 @@
 [Oo]bj/
 appsettings.json
 web.config
-*.private.cs
-private.h
+*.private.*

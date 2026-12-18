@@ -16,8 +16,6 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-using Microsoft.Win32;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
@@ -31,7 +29,7 @@ internal static partial class Mstsc
     internal partial interface IMsRdpSessionManager
     {
         void StartRemoteApplication([MarshalUsing(typeof(Win32.BStrSafeArrayMarshaller))] string[] psaCreds, [MarshalUsing(typeof(Win32.BStrSafeArrayMarshaller))] string[] psaParams, int lFlags);
-        int GetProcessId();
+        void GetProcessId(out int pulProcessId);
     }
 
     private enum CLSCTX { LOCAL_SERVER = 0x4 }
@@ -39,7 +37,7 @@ internal static partial class Mstsc
     [LibraryImport("ole32.dll")]
     private static partial int CoCreateInstance(in Guid classId, nint unknownOuter, CLSCTX context, in Guid interfaceId, [MarshalUsing(typeof(UniqueComInterfaceMarshaller<IMsRdpSessionManager>))] out IMsRdpSessionManager ptr);
 
-    public static async Task<Process> StartRemoteAppAsync(string userName, string password, byte[] rdpFileContent, CancellationToken cancellationToken)
+    public static async Task<int> StartRemoteAppAsync(string userName, string password, byte[] rdpFileContent, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string rdpFileName = Path.GetTempFileName();
@@ -49,10 +47,11 @@ internal static partial class Mstsc
             Marshal.ThrowExceptionForHR(CoCreateInstance(typeof(Mstsc).GUID, 0, CLSCTX.LOCAL_SERVER, typeof(IMsRdpSessionManager).GUID, out IMsRdpSessionManager manager));
             try
             {
-                // last chance to cancel
+                // NOTE: Last chance to cancel, once started, we are committed to run.
                 cancellationToken.ThrowIfCancellationRequested();
                 manager.StartRemoteApplication([userName, password], [rdpFileName], 0);
-                return Process.GetProcessById(manager.GetProcessId());
+                manager.GetProcessId(out int processId);
+                return processId;
             }
             finally
             {
@@ -61,7 +60,8 @@ internal static partial class Mstsc
         }
         finally
         {
-            File.Delete(rdpFileName);
+            try { File.Delete(rdpFileName); }
+            catch (Exception ex) { Console.Error.WriteLine(ex); }
         }
     }
 }

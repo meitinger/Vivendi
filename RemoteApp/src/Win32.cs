@@ -57,7 +57,7 @@ internal static partial class Win32
         [LibraryImport("oleaut32.dll")]
         private static partial int SafeArrayPutElement(SAFEARRAY* array, int* indices, nint element);
 
-        public static void* ConvertToUnmanaged(string[] managed)
+        public static void* ConvertToUnmanaged(string[]? managed)
         {
             if (managed is null) { return null; }
             SAFEARRAYBOUND bound = new()
@@ -88,15 +88,12 @@ internal static partial class Win32
         {
             if (unmanaged is not null)
             {
-                int hr = SafeArrayDestroy((SAFEARRAY*)unmanaged);
-                if (hr < 0)
-                {
-                    Console.Error.WriteLine(Marshal.GetPInvokeErrorMessage(hr));
-                }
+                int _ = SafeArrayDestroy((SAFEARRAY*)unmanaged);
             }
         }
     }
 
+    public const int ERROR_ABANDONED_WAIT_0 = 735;
     public const int ERROR_CANCELLED = 1223;
 
     [Flags]
@@ -118,13 +115,16 @@ internal static partial class Win32
 
     public static nint GetWindowFromIUnknown(object obj)
     {
-        int hr = IUnknown_GetWindow(obj, out nint window);
-        if (hr < 0)
+        try
         {
-            Console.Error.WriteLine(Marshal.GetPInvokeErrorMessage(hr));
+            Marshal.ThrowExceptionForHR(IUnknown_GetWindow(obj, out nint window));
+            return window;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
             return 0;
         }
-        return window;
     }
 
     public static void ShowError(nint parentWindow, string message) => MessageBoxW(parentWindow, message, Settings.Instance.Title, MB.OK | MB.ICONERROR | MB.SETFOREGROUND);

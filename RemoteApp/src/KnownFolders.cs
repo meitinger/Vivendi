@@ -47,16 +47,17 @@ internal static partial class KnownFolders
         new("18989B1D-99B5-455B-841C-AB7C74E4DDFC"), //Videos
     ];
 
-    public static async Task<Dictionary<Guid, string>> GetCurrentAsync(CancellationToken cancellationToken)
+    public static Task<Dictionary<Guid, string>> GetCurrentAsync(CancellationToken cancellationToken)
     {
         Dictionary<Guid, string> paths = [];
         foreach (Guid knownFolderId in AllowedIds)
         {
-            await Task.Delay(0, cancellationToken);
-            int hr = SHGetKnownFolderPath(knownFolderId, KF_FLAG.DONT_VERIFY | KF_FLAG.NO_ALIAS | KF_FLAG.NO_PACKAGE_REDIRECTION, 0, out string? path);
-            if (hr < 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            string? path;
+            try { Marshal.ThrowExceptionForHR(SHGetKnownFolderPath(knownFolderId, KF_FLAG.DONT_VERIFY | KF_FLAG.NO_ALIAS | KF_FLAG.NO_PACKAGE_REDIRECTION, 0, out path)); }
+            catch (Exception ex)
             {
-                Console.Error.WriteLine(Marshal.GetPInvokeErrorMessage(hr));
+                Console.Error.WriteLine(ex);
                 continue;
             }
             if (path is null || !Path.IsPathFullyQualified(path))
@@ -65,6 +66,6 @@ internal static partial class KnownFolders
             }
             paths.Add(knownFolderId, path);
         }
-        return paths;
+        return Task.FromResult(paths);
     }
 }

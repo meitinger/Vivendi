@@ -25,39 +25,46 @@ nint parent = 0;
 try
 {
     // show the progress dialog
-    using Progress progress = new()
+    int processId;
+    using (Progress progress = new(title: Settings.Instance.Title, description: Settings.Instance.EndpointUri.Host))
     {
-        Title = Settings.Instance.Title,
-        Line = Settings.Instance.EndpointUri.Host,
-    };
-    progress.Show();
-    parent = progress.Window;
-    if (parent is 0) { parent = Win32.GetDesktopWindow(); }
+        try
+        {
+            parent = progress.Window switch
+            {
+                0 => Win32.GetDesktopWindow(),
+                nint wnd => wnd
+            };
 
-    // create the local app using WAM
-    IPublicClientApplication app = await PublicClientApplicationBuilder
-        .Create(Settings.Instance.ApplicationId)
-        .WithTenantId(Settings.Instance.TenantId)
-        .WithDefaultRedirectUri()
-        .WithParentActivityOrWindow(() => parent)
-        .WithBroker(new BrokerOptions(BrokerOptions.OperatingSystems.Windows) { Title = Settings.Instance.Title })
-        .Build()
-        .EnableTokenCacheAsync();
+            // create the local app using WAM
+            IPublicClientApplication app = await PublicClientApplicationBuilder
+                .Create(Settings.Instance.ApplicationId)
+                .WithTenantId(Settings.Instance.TenantId)
+                .WithDefaultRedirectUri()
+                .WithParentActivityOrWindow(() => parent)
+                .WithBroker(new BrokerOptions(BrokerOptions.OperatingSystems.Windows) { Title = Settings.Instance.Title })
+                .Build()
+                .EnableTokenCacheAsync(/* TODO if supported: progress.CancellationToken */);
+            progress.CancellationToken.ThrowIfCancellationRequested();
 
-    // authenticate with Entra ID and start the remote app
-    using Process? process = await app.RunCancellableTaskAsync(progress, async (app, cancellationToken) =>
-    {
-        Request request = new() { KnownFolders = await KnownFolders.GetCurrentAsync(cancellationToken) };
-        Response response = await app.CallEndpointAsync(request, cancellationToken);
-        return await Mstsc.StartRemoteAppAsync(response.UserName, response.Password, response.RdpFileContent, cancellationToken);
-    });
+            // authenticate with Entra ID and start the remote app
+            Request request = new() { KnownFolders = await KnownFolders.GetCurrentAsync(progress.CancellationToken) };
+            Response response = await app.CallEndpointAsync(request, progress.CancellationToken);
+            processId = await Mstsc.StartRemoteAppAsync(response.UserName, response.Password, response.RdpFileContent, progress.CancellationToken);
+        }
+        catch (OperationCanceledException) when (progress.CancellationToken.IsCancellationRequested)
+        {
+            Environment.ExitCode = Win32.ERROR_CANCELLED;
+            return;
+        }
+    }
+    using Process? process = TryGetProcess(processId);
     if (process is null)
     {
-        Environment.ExitCode = Win32.ERROR_CANCELLED;
+        Environment.ExitCode = Win32.ERROR_ABANDONED_WAIT_0;
         return;
     }
     parent = process.MainWindowHandle;
-    progress.Hide();
     await process.WaitForExitAsync();
     Environment.ExitCode = process.ExitCode;
 }
@@ -65,4 +72,10 @@ catch (Exception ex)
 {
     Win32.ShowError(parent, ex.Message);
     Environment.ExitCode = ex.HResult;
+}
+
+static Process? TryGetProcess(int processId)
+{
+    try { return Process.GetProcessById(processId); }
+    catch (ArgumentException) { return null; }
 }
