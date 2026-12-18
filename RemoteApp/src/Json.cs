@@ -20,6 +20,7 @@ using System.Text.Json.Serialization;
 
 namespace AufBauWerk.Vivendi.RemoteApp;
 
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(Request))]
 [JsonSerializable(typeof(Response))]
 internal partial class SerializerContext : JsonSerializerContext { }

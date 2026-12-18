@@ -21,17 +21,27 @@ namespace AufBauWerk.Vivendi.Gateway;
 public class RdpFile(ILogger<RdpFile> logger)
 {
     private readonly string path = Path.Combine(AppContext.BaseDirectory, "vivendi.rdp");
-    private (DateTime, byte[])? cache = null;
+    private ((DateTime, int) Signature, byte[] Content)? cache = null;
 
     public async Task<byte[]> GetContentAsync(CancellationToken cancellationToken)
     {
-        DateTime time = File.GetLastWriteTimeUtc(path);
-        if (cache is (DateTime cacheTime, byte[] cacheContent) && time == cacheTime)
+        // NOTE: This might be run in parallel, and the file might be read in parallel.
+        //       But it is write-locked, so it cannot be modified while reading.
+        using FileStream stream = new(path, new FileStreamOptions()
         {
-            return cacheContent;
-        }
-        byte[] content = await File.ReadAllBytesAsync(path, cancellationToken);
-        cache = (time, content);
+            Mode = FileMode.Open,
+            Access = FileAccess.Read,
+            Share = FileShare.Read,
+            Options = FileOptions.Asynchronous
+        });
+        int size = checked((int)stream.Length);
+        if (size is 0) { throw new InvalidDataException("RDP file is empty."); }
+        if (1024 * 1024 < size) { throw new InvalidDataException("RDP file is too big."); }
+        (DateTime, int) signature = (File.GetLastWriteTimeUtc(stream.SafeFileHandle), size);
+        if (cache is { } cached && cached.Signature == signature) { return cached.Content; }
+        byte[] content = new byte[size];
+        await stream.ReadExactlyAsync(content, cancellationToken);
+        cache = (signature, content);
         logger.LogInformation("Cached RDP file of {Length} bytes.", content.Length);
         return content;
     }

@@ -20,6 +20,7 @@ using System.Text.Json.Serialization;
 
 namespace AufBauWerk.Vivendi.Gateway;
 
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(Credential))]
 [JsonSerializable(typeof(ExternalUser))]
 [JsonSerializable(typeof(Request))]
@@ -27,24 +28,24 @@ namespace AufBauWerk.Vivendi.Gateway;
 [JsonSerializable(typeof(Result))]
 internal partial class SerializerContext : JsonSerializerContext { }
 
-internal class Credential
+public class Credential
 {
     [JsonRequired] public required string UserName { get; set; }
     [JsonRequired] public required string Password { get; set; }
 }
 
-internal class ExternalUser
+public class ExternalUser
 {
     [JsonRequired] public required string UserName { get; set; }
     [JsonRequired] public required Dictionary<Guid, string> KnownFolders { get; set; }
 }
 
-internal class Request
+public class Request
 {
     [JsonRequired] public required Dictionary<Guid, string> KnownFolders { get; set; }
 }
 
-internal class Response
+public class Response
 {
     public static Response Build(Credential windowsUser, byte[] rdpFileContent) => new()
     {
@@ -58,7 +59,7 @@ internal class Response
     [JsonRequired] public required byte[] RdpFileContent { get; set; }
 }
 
-internal class Result
+public class Result
 {
     public Credential? Credential { get; set; }
     public string? Error { get; set; }

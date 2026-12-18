@@ -17,8 +17,6 @@
  */
 
 using Microsoft.AspNetCore.Authorization;
-using System.IO.Pipes;
-using System.Security.Principal;
 using System.Text.Json;
 
 namespace AufBauWerk.Vivendi.Gateway;
@@ -27,24 +25,42 @@ internal static partial class Extensions
 {
     public static RouteHandlerBuilder MapRemoteAppApi(this IEndpointRouteBuilder app)
     {
-        return app.MapPost("/gateway/remoteapp", [Authorize] async (HttpContext context, RdpFile rdpFile) =>
+        return app.MapPost("/gateway/remoteapp", [Authorize] async (HttpContext context, Backend backend, RdpFile rdpFile) =>
         {
             // verify the request data
             if (context.User?.Identity?.Name is not string userName) { return Results.Challenge(); }
-            Request? request = await context.Request.ReadFromJsonAsync(SerializerContext.Default.Request, context.RequestAborted);
+            Request? request;
+            if (context.Request.HasFormContentType) { return Results.BadRequest(); }
+            try { request = await context.Request.ReadFromJsonAsync(SerializerContext.Default.Request, context.RequestAborted); }
+            catch (JsonException) { return Results.BadRequest(); }
             if (request is null) { return Results.BadRequest(); }
+            if (request.KnownFolders.Values.Any(string.IsNullOrWhiteSpace)) { return Results.BadRequest(); }
             if (!request.KnownFolders.Values.All(Path.IsPathFullyQualified)) { return Results.BadRequest(); }
             ExternalUser externalUser = new() { UserName = userName, KnownFolders = request.KnownFolders };
             byte[] message = JsonSerializer.SerializeToUtf8Bytes(externalUser, SerializerContext.Default.ExternalUser);
-            if (64 * 1024 < message.Length) { return Results.BadRequest(); }
+            // NOTE: We might make an estimated earlier to reject sooner, but
+            //       this is more of a sanity check for named pipes messages.
+            if (Backend.MaxMessageSize < message.Length) { return Results.StatusCode(StatusCodes.Status413RequestEntityTooLarge); }
 
             // retrieve the RDP file and credential
             byte[] rdpFileContent = await rdpFile.GetContentAsync(context.RequestAborted);
-            using NamedPipeClientStream stream = new(".", "VivendiRemoteApp", PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification, HandleInheritability.None);
-            await stream.ConnectAsync(context.RequestAborted);
-            await stream.WriteAsync(message, context.RequestAborted);
-            Result result = await JsonSerializer.DeserializeAsync(stream, SerializerContext.Default.Result, context.RequestAborted) ?? throw new InvalidDataException();
-            if (result.Error is not null) { return Results.InternalServerError(); }
+            Result? result;
+            using (CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted))
+            {
+                cts.CancelAfter(TimeSpan.FromSeconds(30));
+                try { result = await backend.TryGetCredentialsAsync(message, cts.Token); }
+                catch (OperationCanceledException) when
+                (
+                    // only catch backend timeouts
+                    cts.IsCancellationRequested
+                    && !context.RequestAborted.IsCancellationRequested
+                )
+                { return Results.StatusCode(StatusCodes.Status504GatewayTimeout); }
+            }
+
+            // handle other failures
+            if (result is null) { return Results.StatusCode(StatusCodes.Status502BadGateway); }
+            if (result.Error is not null) { return Results.Text(result.Error, statusCode: StatusCodes.Status502BadGateway); }
             if (result.Credential is null) { return Results.Forbid(); }
 
             // done

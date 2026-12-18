@@ -27,6 +27,7 @@ LoggerProviderOptions.RegisterProviderOptions<EventLogSettings, EventLogLoggerPr
 
 builder.Services
     .AddWindowsService(options => options.ServiceName = "VivendiGateway")
+    .AddSingleton<Backend>()
     .AddSingleton<RdpFile>()
     .AddAuthorization()
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
