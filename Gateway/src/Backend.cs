@@ -48,7 +48,6 @@ public class Backend(ILogger<Backend> logger)
         {
             using NamedPipeClientStream stream = new(".", "VivendiRemoteApp", PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification, HandleInheritability.None);
             await stream.ConnectAsync(cancellationToken);
-            if (stream.TransmissionMode is not PipeTransmissionMode.Message) { throw new InvalidOperationException($"Invalid named pipe transport mode: {stream.TransmissionMode}"); }
             stream.ReadMode = PipeTransmissionMode.Message;
             await stream.WriteAsync(message, cancellationToken);
             using Stream response = await ReadMessageAsync(stream, cancellationToken);
