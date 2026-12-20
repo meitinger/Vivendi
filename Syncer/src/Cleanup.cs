@@ -29,15 +29,17 @@ internal sealed class CleanupService(ILogger<CleanupService> logger, Settings se
             while (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogTrace("Cleanup started.");
-                foreach (UserPrincipal user in userAccounts.EnumerateUsers())
+                foreach (UserPrincipal user in userAccounts.EnumerateSyncedUsers())
                 {
-                    string userName = user.SamAccountName ?? throw new InvalidDataException("Missing SAM account name.");
                     try
                     {
                         user.EnsureNotAdministrator();
+                        string userName = user.SamAccountName ?? throw new InvalidDataException("Missing SAM account name.");
                         if (!await database.IsVivendiUserAsync(userName, stoppingToken))
                         {
                             // NOTE: We do not include the database query in the lock on purpose.
+                            //       This means we might delete an account that has just been reactivated.
+                            //       Worst-case: The account has to be recreated.
                             if (UserAccounts.TryWithLock(userName, () => user.Delete()))
                             {
                                 logger.LogInformation("Windows user '{User}' deleted.", userName);
@@ -45,7 +47,7 @@ internal sealed class CleanupService(ILogger<CleanupService> logger, Settings se
                         }
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-                    catch (Exception ex) { logger.LogWarning(ex, "Maintenance for Windows user '{User}' failed.", userName); }
+                    catch (Exception ex) { logger.LogWarning(ex, "Maintenance for Windows user '{User}' failed.", user.SamAccountName ?? user.Name); }
                 }
                 logger.LogTrace("Cleanup ended.");
                 await Task.Delay(settings.CleanupInterval, stoppingToken);

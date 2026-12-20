@@ -26,45 +26,36 @@ internal abstract class PipeService(string name, PipeDirection direction, Identi
 {
     private static readonly SecurityIdentifier LocalSystemSid = new(WellKnownSidType.LocalSystemSid, null);
 
-    private async Task RunPipeAsync(string workerId, PipeSecurity security, CancellationToken stoppingToken)
+    private async Task RunPipeAsync(PipeSecurity security, CancellationToken stoppingToken)
     {
-        ulong nextRequestId = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                logger.LogTrace("{Worker}: Creating named pipe...", workerId);
+                logger.LogTrace("Creating named pipe...");
                 using NamedPipeServerStream stream = NamedPipeServerStreamAcl.Create(name, direction, settings.MaxConcurrency, PipeTransmissionMode.Message, PipeOptions.Asynchronous, inBufferSize: 0, outBufferSize: 0, security);
-                try
-                {
-                    logger.LogTrace("{Worker}: Waiting for connection...", workerId);
-                    await stream.WaitForConnectionAsync(stoppingToken);
 
-                    string requestId = $"Request#{nextRequestId++}";
-                    logger.LogTrace("{Worker}: Receiving {Request}...", workerId, requestId);
-                    Result result;
-                    try { result = await ExecuteAsync($"{workerId}@{requestId}", stream, stoppingToken); }
-                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(ex, "{Worker}: {Request} failed.", workerId, requestId);
-                        result = "Internal error.";
-                    }
+                logger.LogTrace("Waiting for connection...");
+                await stream.WaitForConnectionAsync(stoppingToken);
 
-                    logger.LogTrace("{Worker}: Sending response to {Request} (Error={Error}, UserName={UserName})...", workerId, requestId, result.Error, result.Credential?.UserName);
-                    try { await stream.SendMessageAsync(result, SerializerContext.Default.Result, stoppingToken); }
-                    catch (IOException ex) { logger.LogWarning(ex, "{Worker}: Send response to {Request} failed.", workerId, requestId); }
-                }
-                finally
+                logger.LogTrace("Waiting for request...");
+                Result result;
+                try { result = await ExecuteAsync(stream, stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+                catch (Exception ex)
                 {
-                    logger.LogTrace("{Worker}: Disconnecting... (IsConnected={IsConnected})", workerId, stream.IsConnected);
-                    if (stream.IsConnected) { stream.Disconnect(); }
+                    logger.LogError(ex, "Request failed.");
+                    result = "Internal error.";
                 }
+
+                logger.LogTrace("Sending response (Error={Error}, UserName={UserName})...", result.Error, result.Credential?.UserName);
+                try { await stream.SendMessageAsync(result, SerializerContext.Default.Result, stoppingToken); }
+                catch (IOException ex) { logger.LogWarning(ex, "Send response failed."); }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "{Worker} failed.", workerId);
+                logger.LogWarning(ex, "Worker failed.");
                 await Task.Delay(settings.RetryInterval, stoppingToken);
             }
         }
@@ -80,11 +71,11 @@ internal abstract class PipeService(string name, PipeDirection direction, Identi
             if ((direction & PipeDirection.Out) is not 0) { clientRights |= PipeAccessRights.ReadData; }
             security.AddAccessRule(new(LocalSystemSid, PipeAccessRights.FullControl, AccessControlType.Allow));
             security.AddAccessRule(new(clientIdentity, clientRights, AccessControlType.Allow));
-            await Task.WhenAll(Enumerable.Range(0, settings.MaxConcurrency).Select(id => RunPipeAsync($"Worker#{id}", security, stoppingToken)));
+            await Task.WhenAll(Enumerable.Range(0, settings.MaxConcurrency).Select(id => RunPipeAsync(security, stoppingToken)));
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         catch (Exception ex) { logger.LogExceptionAndExit(ex); }
     }
 
-    protected abstract Task<Result> ExecuteAsync(string requestId, NamedPipeServerStream stream, CancellationToken stoppingToken);
+    protected abstract Task<Result> ExecuteAsync(NamedPipeServerStream stream, CancellationToken stoppingToken);
 }

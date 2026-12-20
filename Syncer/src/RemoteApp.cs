@@ -22,20 +22,21 @@ namespace AufBauWerk.Vivendi.Syncer;
 
 internal sealed class RemoteAppService(ILogger<RemoteAppService> logger, Settings settings, Database database, UserAccounts userAccounts) : PipeService("VivendiRemoteApp", PipeDirection.InOut, settings.GatewayUserIdentity, settings, logger)
 {
-    protected override async Task<Result> ExecuteAsync(string requestId, NamedPipeServerStream stream, CancellationToken stoppingToken)
+    protected override async Task<Result> ExecuteAsync(NamedPipeServerStream stream, CancellationToken stoppingToken)
     {
         ExternalUser externalUser;
         try { externalUser = await stream.ReceiveMessageAsync(SerializerContext.Default.ExternalUser, stoppingToken); }
         catch (IOException ex)
         {
-            logger.LogWarning(ex, "{Request}: Failed to get external user.", requestId);
-            return "Cannot retrieve external user.";
+            logger.LogWarning(ex, "Failed to get external user.");
+            return ex is MessageException ? ex.Message : "Cannot retrieve user.";
         }
-        logger.LogTrace("{Request}: UserName={UserName} KnownFoldersCount={KnownFoldersCount}", requestId, externalUser.UserName, externalUser.KnownFolders.Count);
+        logger.LogTrace("Request: UserName={UserName} KnownFoldersCount={KnownFoldersCount}", externalUser.UserName, externalUser.KnownFolders.Count);
         string userName = externalUser.UserName;
         int separator = userName.LastIndexOf('@');
         // NOTE: It is up to the Entra administrator to ensure uniqueness across UPN suffixes.
         if (-1 < separator) { userName = userName[..separator]; }
+        if (!UserAccounts.IsValidUserName(userName)) { return "User name is invalid."; }
         if (!await database.IsVivendiUserAsync(userName, stoppingToken)) { return null as Credential; }
         return userAccounts.UpsertUser(userName, externalUser);
     }

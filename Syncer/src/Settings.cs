@@ -24,32 +24,32 @@ namespace AufBauWerk.Vivendi.Syncer;
 
 internal class Settings(IConfiguration configuration)
 {
-    private static readonly char[] DefaultPasswordChars = [.. Enumerable.Range(33, 94).Select(i => (char)(ushort)i)];
-
-    private T Get<T>(T? defaultValue = default, [CallerMemberName] string name = "") where T : notnull => configuration.GetRequiredSection("Syncer").GetValue(name, defaultValue) ?? throw new InvalidOperationException(new ArgumentNullException(name).Message);
+    private T Get<T>(T? defaultValue = default, [CallerMemberName] string name = "") where T : notnull => configuration.GetRequiredSection("Syncer").GetValue(name, defaultValue) ?? throw new InvalidOperationException($"Setting '{name}' is missing.");
 
     private T GetConstrained<T>(T? defaultValue = null, T? minValue = null, T? maxValue = null, [CallerMemberName] string name = "") where T : struct, IComparable<T>
     {
         T value = Get<T>(defaultValue ?? default, name);
-        return minValue is { } min && value.CompareTo(min) < 0 || maxValue is { } max && max.CompareTo(value) < 0
-            ? throw new InvalidOperationException(new ArgumentOutOfRangeException(name).Message)
-            : value;
-    }
-
-    private T[] GetConstrained<T>(T[]? defaultValue = null, int? minLength = null, int? maxLength = null, [CallerMemberName] string name = "")
-    {
-        T[] value = Get(defaultValue, name);
-        return minLength is { } min && value.Length < min || maxLength is { } max && max < value.Length
-            ? throw new InvalidOperationException(new ArgumentOutOfRangeException(name).Message)
-            : value;
+        if (minValue is { } min && value.CompareTo(min) < 0) { throw new InvalidOperationException($"Setting {name} must be at least {min}."); }
+        if (maxValue is { } max && max.CompareTo(value) < 0) { throw new InvalidOperationException($"Setting {name} must be at most {max}."); }
+        return value;
     }
 
     public TimeSpan CleanupInterval => GetConstrained<TimeSpan>(TimeSpan.FromHours(1), minValue: TimeSpan.FromSeconds(1));
     public string ConnectionString => Get<string>();
     private string GatewayUser => Get<string>();
     public IdentityReference GatewayUserIdentity => UserAccounts.GetIdentity(GatewayUser);
-    public int MaxConcurrency => GetConstrained<int>(8, minValue: 1, maxValue: 254);
-    public char[] PasswordChars => GetConstrained(DefaultPasswordChars, minLength: 10);
+    public int MaxConcurrency => GetConstrained<int>(4, minValue: 1, maxValue: 254);
+    public string PasswordChars
+    {
+        get
+        {
+            const int minDistinctChars = 10;
+            string value = Get("$()*+,-./0123456789?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz{}~", nameof(PasswordChars));
+            return minDistinctChars <= value.Distinct().Count()
+                ? value
+                : throw new InvalidOperationException($"Setting {nameof(PasswordChars)} must contain at least {minDistinctChars} distinct chars.");
+        }
+    }
     public int PasswordLength => GetConstrained<int>(25, minValue: 8);
     public string QueryString => Get<string>();
     public TimeSpan RetryInterval => GetConstrained<TimeSpan>(TimeSpan.FromMinutes(1), minValue: TimeSpan.FromSeconds(1));

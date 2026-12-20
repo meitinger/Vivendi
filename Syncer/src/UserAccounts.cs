@@ -42,6 +42,18 @@ internal class UserAccounts(ILogger<UserAccounts> logger, Settings settings, Kno
         _ => throw new NotImplementedException("Unsupported principal type."),
     };
 
+    public static GroupPrincipal GetGroupByNameOrSid(PrincipalContext context, string nameOrSid) => GetPrincipal(GroupPrincipal.FindByIdentity, context, nameOrSid) ?? throw new NoMatchingPrincipalException($"Group '{nameOrSid}' not found.");
+
+    public static UserPrincipal GetUserByNameOrSid(PrincipalContext context, string nameOrSid) => GetPrincipal(UserPrincipal.FindByIdentity, context, nameOrSid) ?? throw new NoMatchingPrincipalException($"User '{nameOrSid}' not found.");
+
+    public static bool IsValidUserName(string userName) =>
+        0 < userName.Length
+        && userName.Length <= 20 // confirmed
+        && !userName.Any(c => char.IsControl(c) || c is '/' or '\\' or '"' or '[' or ']' or ':' or '|' or '<' or '>' or '+' or '=' or ';' or ',' or '?' or '*' or '@') // confirmed with Windows Local Users & Groups dialog
+        && !userName.EndsWith('.') // confirmed
+        && !userName.StartsWith(' ') // gets trimmed by Windows Local Users & Groups
+        && !userName.EndsWith(' '); // trimmed
+
     public static IdentityReference GetIdentity(string nameOrSid)
     {
         try
@@ -53,10 +65,6 @@ internal class UserAccounts(ILogger<UserAccounts> logger, Settings settings, Kno
             return new NTAccount(nameOrSid);
         }
     }
-
-    public static GroupPrincipal GetGroupByNameOrSid(PrincipalContext context, string nameOrSid) => GetPrincipal(GroupPrincipal.FindByIdentity, context, nameOrSid) ?? throw new NoMatchingPrincipalException($"Group '{nameOrSid}' not found.");
-
-    public static UserPrincipal GetUserByNameOrSid(PrincipalContext context, string nameOrSid) => GetPrincipal(UserPrincipal.FindByIdentity, context, nameOrSid) ?? throw new NoMatchingPrincipalException($"User '{nameOrSid}' not found.");
 
     public static bool TryWithLock(string userName, Action action)
     {
@@ -93,11 +101,12 @@ internal class UserAccounts(ILogger<UserAccounts> logger, Settings settings, Kno
         return true;
     }
 
-    public IEnumerable<UserPrincipal> EnumerateUsers()
+    public IEnumerable<UserPrincipal> EnumerateSyncedUsers()
     {
         using PrincipalContext context = new(ContextType.Machine);
         using GroupPrincipal group = settings.GetSyncGroup(context);
-        foreach (UserPrincipal user in group.GetMembers().OfType<UserPrincipal>())
+        using PrincipalSearchResult<Principal> members = group.GetMembers();
+        foreach (UserPrincipal user in members.OfType<UserPrincipal>())
         {
             using (user)
             {
@@ -111,10 +120,11 @@ internal class UserAccounts(ILogger<UserAccounts> logger, Settings settings, Kno
         if (!UserLocks.TryAdd(userName, Unit.Instance)) { return "Concurrent user request detected."; }
         try
         {
+            logger.LogTrace("Upserting Windows user '{User}'...", userName);
             string password = RandomNumberGenerator.GetString(settings.PasswordChars, settings.PasswordLength);
             using PrincipalContext context = new(ContextType.Machine);
-            using GroupPrincipal group = settings.GetSyncGroup(context);
-            using GroupPrincipal rdpUsers = GroupPrincipal.FindByIdentity(context, IdentityType.Sid, BuiltinRemoteDesktopUsersSid.Value);
+            using GroupPrincipal syncedUsersGroup = settings.GetSyncGroup(context);
+            using GroupPrincipal rdpUsersGroup = GroupPrincipal.FindByIdentity(context, IdentityType.Sid, BuiltinRemoteDesktopUsersSid.Value);
             using UserPrincipal existingUser = UserPrincipal.FindByIdentity(context, IdentityType.SamAccountName, userName);
             if (existingUser is null)
             {
@@ -124,10 +134,10 @@ internal class UserAccounts(ILogger<UserAccounts> logger, Settings settings, Kno
                 newUser.Save();
                 try
                 {
-                    group.Members.Add(newUser);
-                    group.Save();
-                    rdpUsers.Members.Add(newUser);
-                    rdpUsers.Save();
+                    syncedUsersGroup.Members.Add(newUser);
+                    syncedUsersGroup.Save();
+                    rdpUsersGroup.Members.Add(newUser);
+                    rdpUsersGroup.Save();
                 }
                 catch
                 {
@@ -137,17 +147,17 @@ internal class UserAccounts(ILogger<UserAccounts> logger, Settings settings, Kno
                 }
                 logger.LogInformation("Windows user '{User}' created.", userName);
             }
-            else if (existingUser.IsMemberOf(group))
+            else if (existingUser.IsMemberOf(syncedUsersGroup))
             {
                 logger.LogTrace("Updating existing Windows user '{User}'...", userName);
                 existingUser.EnsureNotAdministrator();
                 existingUser.SetPassword(password);
                 bool updated = UpdateUserProperties(existingUser, externalUser, checkIfNeeded: true);
                 existingUser.Save();
-                if (!existingUser.IsMemberOf(rdpUsers))
+                if (!existingUser.IsMemberOf(rdpUsersGroup))
                 {
-                    rdpUsers.Members.Add(existingUser);
-                    rdpUsers.Save();
+                    rdpUsersGroup.Members.Add(existingUser);
+                    rdpUsersGroup.Save();
                     updated = true;
                 }
                 if (updated) { logger.LogInformation("Windows user '{User}' updated.", userName); }

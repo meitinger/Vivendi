@@ -20,8 +20,10 @@ namespace AufBauWerk.Vivendi.Gateway;
 
 public class RdpFile(ILogger<RdpFile> logger)
 {
+    private sealed record CacheEntry((DateTime, int) Signature, byte[] Content);
+
     private readonly string path = Path.Combine(AppContext.BaseDirectory, "vivendi.rdp");
-    private ((DateTime, int) Signature, byte[] Content)? cache = null;
+    private CacheEntry? cacheEntry = null;
 
     public async Task<byte[]> GetContentAsync(CancellationToken cancellationToken)
     {
@@ -38,10 +40,10 @@ public class RdpFile(ILogger<RdpFile> logger)
         if (size is 0) { throw new InvalidDataException("RDP file is empty."); }
         if (1024 * 1024 < size) { throw new InvalidDataException("RDP file is too big."); }
         (DateTime, int) signature = (File.GetLastWriteTimeUtc(stream.SafeFileHandle), size);
-        if (cache is { } cached && cached.Signature == signature) { return cached.Content; }
+        if (cacheEntry is { } cachedEntry && cachedEntry.Signature == signature) { return cachedEntry.Content; }
         byte[] content = new byte[size];
         await stream.ReadExactlyAsync(content, cancellationToken);
-        cache = (signature, content);
+        cacheEntry = new(signature, content);
         logger.LogInformation("Cached RDP file of {Length} bytes.", content.Length);
         return content;
     }

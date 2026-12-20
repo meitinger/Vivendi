@@ -22,16 +22,16 @@ namespace AufBauWerk.Vivendi.Syncer;
 
 internal sealed class LauncherService(ILogger<LauncherService> logger, Settings settings, Database database) : PipeService("VivendiLauncher", PipeDirection.Out, settings.SyncGroupIdentity, settings, logger)
 {
-    protected override async Task<Result> ExecuteAsync(string requestId, NamedPipeServerStream stream, CancellationToken stoppingToken)
+    protected override async Task<Result> ExecuteAsync(NamedPipeServerStream stream, CancellationToken stoppingToken)
     {
         string userName;
         try { userName = stream.GetImpersonationUserName(); }
         catch (IOException ex)
         {
-            logger.LogWarning(ex, "{Request}: Failed to get impersonation user.", requestId);
-            return "Cannot verify impersonation user.";
+            logger.LogWarning(ex, "Failed to get impersonation user name.");
+            return "Cannot verify user.";
         }
-        logger.LogTrace("{Request}: UserName={UserName}", requestId, userName);
+        logger.LogTrace("Request: UserName={UserName}", userName);
         return await database.GetVivendiCredentialAsync(userName, stoppingToken);
     }
 }

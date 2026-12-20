@@ -38,7 +38,7 @@ internal unsafe partial class Sessions(ILogger<Sessions> logger)
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetTokenInformation(nint tokenHandle, TOKEN_INFORMATION_CLASS tokenInformationClass, void* tokenInformation, uint tokenInformationLength, uint* returnLength);
 
-    [LibraryImport("wtsapi32.dll")]
+    [LibraryImport("wtsapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool WTSDisconnectSession(nint server, uint sessionId, [MarshalAs(UnmanagedType.Bool)] bool wait);
 
@@ -47,10 +47,9 @@ internal unsafe partial class Sessions(ILogger<Sessions> logger)
     private static partial bool WTSEnumerateSessionsW(nint server, uint reserved, uint version, WTS_SESSION_INFOW** sessionInfo, uint* count);
 
     [LibraryImport("wtsapi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
     private static partial void WTSFreeMemory(void* memory);
 
-    [LibraryImport("wtsapi32.dll")]
+    [LibraryImport("wtsapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool WTSQueryUserToken(uint sessionId, nint* token);
 

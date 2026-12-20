@@ -18,6 +18,7 @@
 
 using AufBauWerk.Vivendi.Gateway;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging.Configuration;
 using Microsoft.Extensions.Logging.EventLog;
 using Microsoft.Identity.Web;
@@ -27,7 +28,7 @@ LoggerProviderOptions.RegisterProviderOptions<EventLogSettings, EventLogLoggerPr
 
 builder.Services
     .AddWindowsService(options => options.ServiceName = "VivendiGateway")
-    .AddSingleton<Backend>()
+    .AddSingleton<RemoteApp>()
     .AddSingleton<RdpFile>()
     .AddAuthorization()
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -36,6 +37,6 @@ builder.Services
 WebApplication app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapRemoteAppApi();
+app.MapPost("/gateway/remoteapp", [Authorize] (HttpContext context, RemoteApp forwarder) => forwarder.HandlePostAsync(context));
 
 app.Run();
