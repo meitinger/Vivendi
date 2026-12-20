@@ -17,28 +17,21 @@
  */
 
 using System.IO.Pipes;
-using System.Security.Principal;
 
 namespace AufBauWerk.Vivendi.Syncer;
 
-internal sealed class LauncherService(ILogger<LauncherService> logger, Settings settings, Database database) : PipeService("VivendiLauncher", PipeDirection.Out, logger)
+internal sealed class LauncherService(ILogger<LauncherService> logger, Settings settings, Database database) : PipeService("VivendiLauncher", PipeDirection.Out, settings.SyncGroupIdentity, settings, logger)
 {
-    protected override IdentityReference ClientIdentity => settings.SyncGroupIdentity;
-
-    protected override async Task<Result> ExecuteAsync(NamedPipeServerStream stream, CancellationToken stoppingToken)
+    protected override async Task<Result> ExecuteAsync(string requestId, NamedPipeServerStream stream, CancellationToken stoppingToken)
     {
         string userName;
-        try
-        {
-            logger.LogTrace("Getting user name from pipe...");
-            userName = stream.GetImpersonationUserName();
-            logger.LogTrace("Got user name '{UserName}' from pipe.", userName);
-        }
+        try { userName = stream.GetImpersonationUserName(); }
         catch (IOException ex)
         {
-            logger.LogWarning(ex, "Get user name from pipe failed: {Message}", ex.Message);
-            return ex;
+            logger.LogWarning(ex, "{Request}: Failed to get impersonation user.", requestId);
+            return "Cannot verify impersonation user.";
         }
+        logger.LogTrace("{Request}: UserName={UserName}", requestId, userName);
         return await database.GetVivendiCredentialAsync(userName, stoppingToken);
     }
 }

@@ -29,6 +29,7 @@ builder.Services
     .AddSingleton<KnownFolders>()
     .AddSingleton<Sessions>()
     .AddSingleton<Settings>()
+    .AddSingleton<UserAccounts>()
     .AddHostedService<CleanupService>()
     .AddHostedService<LauncherService>()
     .AddHostedService<RemoteAppService>();

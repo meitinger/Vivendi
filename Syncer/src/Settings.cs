@@ -26,37 +26,36 @@ internal class Settings(IConfiguration configuration)
 {
     private static readonly char[] DefaultPasswordChars = [.. Enumerable.Range(33, 94).Select(i => (char)(ushort)i)];
 
-    private static IdentityReference GetIdentity(string nameOrSid)
+    private T Get<T>(T? defaultValue = default, [CallerMemberName] string name = "") where T : notnull => configuration.GetRequiredSection("Syncer").GetValue(name, defaultValue) ?? throw new InvalidOperationException(new ArgumentNullException(name).Message);
+
+    private T GetConstrained<T>(T? defaultValue = null, T? minValue = null, T? maxValue = null, [CallerMemberName] string name = "") where T : struct, IComparable<T>
     {
-        try
-        {
-            return new SecurityIdentifier(nameOrSid);
-        }
-        catch (ArgumentException)
-        {
-            return new NTAccount(nameOrSid);
-        }
+        T value = Get<T>(defaultValue ?? default, name);
+        return minValue is { } min && value.CompareTo(min) < 0 || maxValue is { } max && max.CompareTo(value) < 0
+            ? throw new InvalidOperationException(new ArgumentOutOfRangeException(name).Message)
+            : value;
     }
 
-    private static T GetPrincipal<T>(Func<PrincipalContext, IdentityType, string, T> find, PrincipalContext context, string nameOrSid) => GetIdentity(nameOrSid) switch
+    private T[] GetConstrained<T>(T[]? defaultValue = null, int? minLength = null, int? maxLength = null, [CallerMemberName] string name = "")
     {
-        SecurityIdentifier sid => find(context, IdentityType.Sid, sid.Value),
-        NTAccount account => find(context, IdentityType.SamAccountName, account.Value),
-        _ => throw new NotImplementedException(),
-    };
+        T[] value = Get(defaultValue, name);
+        return minLength is { } min && value.Length < min || maxLength is { } max && max < value.Length
+            ? throw new InvalidOperationException(new ArgumentOutOfRangeException(name).Message)
+            : value;
+    }
 
-    private T Get<T>(T? defaultValue = default, [CallerMemberName] string name = "") => configuration.GetRequiredSection("Syncer").GetValue(name, defaultValue) ?? throw new InvalidOperationException(new ArgumentNullException(name).Message);
-
-    public TimeSpan CleanupInterval => Get(TimeSpan.FromHours(1));
+    public TimeSpan CleanupInterval => GetConstrained<TimeSpan>(TimeSpan.FromHours(1), minValue: TimeSpan.FromSeconds(1));
     public string ConnectionString => Get<string>();
     private string GatewayUser => Get<string>();
-    public IdentityReference GatewayUserIdentity => GetIdentity(GatewayUser);
-    public char[] PasswordChars => Get(DefaultPasswordChars);
-    public int PasswordLength => Get(25);
+    public IdentityReference GatewayUserIdentity => UserAccounts.GetIdentity(GatewayUser);
+    public int MaxConcurrency => GetConstrained<int>(8, minValue: 1, maxValue: 254);
+    public char[] PasswordChars => GetConstrained(DefaultPasswordChars, minLength: 10);
+    public int PasswordLength => GetConstrained<int>(25, minValue: 8);
     public string QueryString => Get<string>();
+    public TimeSpan RetryInterval => GetConstrained<TimeSpan>(TimeSpan.FromMinutes(1), minValue: TimeSpan.FromSeconds(1));
     private string SyncGroup => Get<string>();
-    public IdentityReference SyncGroupIdentity => GetIdentity(SyncGroup);
+    public IdentityReference SyncGroupIdentity => UserAccounts.GetIdentity(SyncGroup);
     public string UserDescription => Get("");
 
-    public GroupPrincipal FindSyncGroup(PrincipalContext context) => GetPrincipal(GroupPrincipal.FindByIdentity, context, SyncGroup) ?? throw new NoMatchingPrincipalException();
+    public GroupPrincipal GetSyncGroup(PrincipalContext context) => UserAccounts.GetGroupByNameOrSid(context, SyncGroup);
 }

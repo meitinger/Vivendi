@@ -20,7 +20,7 @@ using System.DirectoryServices.AccountManagement;
 
 namespace AufBauWerk.Vivendi.Syncer;
 
-internal sealed class CleanupService(ILogger<CleanupService> logger, Settings settings, Database database) : BackgroundService
+internal sealed class CleanupService(ILogger<CleanupService> logger, Settings settings, Database database, UserAccounts userAccounts) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -29,30 +29,29 @@ internal sealed class CleanupService(ILogger<CleanupService> logger, Settings se
             while (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogTrace("Cleanup started.");
-                using PrincipalContext context = new(ContextType.Machine);
-                using GroupPrincipal group = settings.FindSyncGroup(context);
-                foreach (UserPrincipal user in group.GetMembers().OfType<UserPrincipal>())
+                foreach (UserPrincipal user in userAccounts.EnumerateUsers())
                 {
-                    string userName = user.Name;
+                    string userName = user.SamAccountName ?? throw new InvalidDataException("Missing SAM account name.");
                     try
                     {
                         user.EnsureNotAdministrator();
                         if (!await database.IsVivendiUserAsync(userName, stoppingToken))
                         {
-                            user.Delete();
-                            logger.LogInformation("Windows user '{User}' deleted.", userName);
+                            // NOTE: We do not include the database query in the lock on purpose.
+                            if (UserAccounts.TryWithLock(userName, () => user.Delete()))
+                            {
+                                logger.LogInformation("Windows user '{User}' deleted.", userName);
+                            }
                         }
                     }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Maintenance for Windows user '{User}' failed: {Message}", userName, ex.Message);
-                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+                    catch (Exception ex) { logger.LogWarning(ex, "Maintenance for Windows user '{User}' failed.", userName); }
                 }
-                logger.LogTrace("Cleanup ended."); ;
+                logger.LogTrace("Cleanup ended.");
                 await Task.Delay(settings.CleanupInterval, stoppingToken);
             }
         }
-        catch (OperationCanceledException ex) when (ex.CancellationToken == stoppingToken) { }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         catch (Exception ex) { logger.LogExceptionAndExit(ex); }
     }
 }

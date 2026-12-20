@@ -89,6 +89,8 @@ internal unsafe partial class KnownFolders(ILogger<KnownFolders> logger)
 
     public void RedirectForUser(Credential user, IReadOnlyDictionary<Guid, string> redirects)
     {
+        // NOTE: This method is best-effort. Missing redirects do not prevent the remote app
+        //       from being usable, they just make file operations more cumbersome.
         logger.LogTrace("Redirecting {KnownFoldersCount} known folders for Windows user '{User}'...", redirects.Count, user.UserName);
         fixed (char* userName = user.UserName)
         {
@@ -114,7 +116,7 @@ internal unsafe partial class KnownFolders(ILogger<KnownFolders> logger)
                 }
                 foreach (Guid knownFolderId in AllowedIds)
                 {
-                    if (redirects.TryGetValue(knownFolderId, out string? path))
+                    if (redirects.TryGetValue(knownFolderId, out string? path) && !string.IsNullOrWhiteSpace(path))
                     {
                         path = GetDriveLetterRegex().Replace(path, @"\\tsclient\$1");
                     }

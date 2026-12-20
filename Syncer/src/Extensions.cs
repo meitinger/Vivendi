@@ -27,7 +27,8 @@ namespace AufBauWerk.Vivendi.Syncer;
 
 internal static class Extensions
 {
-    private const int MessageTimeout = 1000;
+    private const int MaxMessageSize = 64 * 1024;
+    private const int MessageTimeout = 1000; // msec
     private static readonly SecurityIdentifier BuiltinAdministratorsSid = new(WellKnownSidType.BuiltinAdministratorsSid, null);
 
     public static void EnsureNotAdministrator(this UserPrincipal user)
@@ -45,50 +46,36 @@ internal static class Extensions
         Environment.Exit(1);
     }
 
-    public static async Task<T?> ReceiveMessageAsync<T>(this PipeStream stream, JsonTypeInfo<T> jsonTypeInfo, CancellationToken cancellationToken)
+    public static async Task<T> ReceiveMessageAsync<T>(this PipeStream stream, JsonTypeInfo<T> jsonTypeInfo, CancellationToken cancellationToken)
     {
-        using MemoryStream memoryStream = new();
+        using MemoryStream buffer = new();
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(MessageTimeout);
         try
         {
-            byte[] buffer = new byte[4096];
+            byte[] chunk = new byte[4096];
             do
             {
-                int read = await stream.ReadAsync(buffer, cts.Token);
-                memoryStream.Write(buffer, 0, read);
-            } while (!stream.IsMessageComplete);
+                int read = await stream.ReadAsync(chunk, cts.Token);
+                if (read is 0) { throw new EndOfStreamException("Incomplete message received."); }
+                long newSize = checked(buffer.Length + read);
+                if (MaxMessageSize < newSize) { throw new IOException($"Message too big ({newSize} bytes)."); }
+                buffer.Write(chunk, 0, read);
+            }
+            while (!stream.IsMessageComplete);
         }
-        catch (OperationCanceledException ex) when (ex.CancellationToken == cts.Token)
-        {
-            throw new IOException(ex.Message, ex);
-        }
-        try
-        {
-            return JsonSerializer.Deserialize(memoryStream.GetBuffer().AsSpan(0, (int)memoryStream.Length), jsonTypeInfo);
-        }
-        catch (JsonException ex)
-        {
-            throw new IOException(ex.Message, ex);
-        }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == cts.Token && !cancellationToken.IsCancellationRequested) { throw new IOException(ex.Message, ex); }
+        try { return JsonSerializer.Deserialize(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length)), jsonTypeInfo) ?? throw new IOException("JSON null value received."); }
+        catch (JsonException ex) { throw new IOException(ex.Message, ex); }
     }
 
     public static async Task SendMessageAsync<T>(this PipeStream stream, T value, JsonTypeInfo<T> jsonTypeInfo, CancellationToken cancellationToken)
     {
         byte[] message = JsonSerializer.SerializeToUtf8Bytes(value, jsonTypeInfo);
-        if (64 * 1024 < message.Length)
-        {
-            throw new IOException($"Message too big ({message.Length} bytes).");
-        }
+        if (MaxMessageSize < message.Length) { throw new IOException($"Message too big ({message.Length} bytes)."); }
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(MessageTimeout);
-        try
-        {
-            await stream.WriteAsync(message, cts.Token);
-        }
-        catch (OperationCanceledException ex) when (ex.CancellationToken == cts.Token)
-        {
-            throw new IOException(ex.Message, ex);
-        }
+        try { await stream.WriteAsync(message, cts.Token); }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == cts.Token && !cancellationToken.IsCancellationRequested) { throw new IOException(ex.Message, ex); }
     }
 }

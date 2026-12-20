@@ -29,8 +29,8 @@ internal class Database(ILogger<Database> logger, Settings settings)
     {
         logger.LogTrace("Looking up Vivendi user for Windows User '{WindowsUser}'...", userName);
         using SqlConnection connection = new(settings.ConnectionString);
-        using SqlCommand command = new(settings.QueryString, connection);
         await connection.OpenAsync(cancellationToken);
+        using SqlCommand command = new(settings.QueryString, connection);
         command.Parameters.AddWithValue("@UserName", userName);
         using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult | CommandBehavior.SingleRow, cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))

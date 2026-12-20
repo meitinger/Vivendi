@@ -20,6 +20,7 @@ using System.Text.Json.Serialization;
 
 namespace AufBauWerk.Vivendi.Syncer;
 
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(Credential))]
 [JsonSerializable(typeof(ExternalUser))]
 [JsonSerializable(typeof(Result))]
@@ -40,7 +41,7 @@ internal class ExternalUser
 internal class Result
 {
     public static implicit operator Result(Credential? credential) => new() { Credential = credential };
-    public static implicit operator Result(Exception exception) => new() { Error = exception.Message };
+    public static implicit operator Result(string errorMessage) => new() { Error = errorMessage };
 
     public Credential? Credential { get; set; }
     public string? Error { get; set; }
