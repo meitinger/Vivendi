@@ -16,6 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -32,30 +33,23 @@ internal static partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool EnumThreadWindows(int threadId, EnumThreadWindowProc fn, nint lParam);
 
-    [LibraryImport("user32.dll", EntryPoint = "FindWindowExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    private static partial nint FindWindowEx(nint parentWindow, nint afterChildWindow, string? className, string? windowText);
+    [LibraryImport("user32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint FindWindowExW(nint parentWindow, nint afterChildWindow, string? className, string? windowText);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    private static unsafe partial int GetClassName(nint window, char* className, int maxCount);
+    [LibraryImport("user32.dll")]
+    private static partial short GetAsyncKeyState(int virtualKey);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetKeyboardState", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool GetKeyboardState(byte* keyState);
+    [LibraryImport("user32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static unsafe partial int GetClassNameW(nint window, char* className, int maxCount);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
-    private static partial nint GetWindowLongPtr(nint window, int index);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial int GetWindowLongW(nint window, int index);
 
-    [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int MessageBox(nint window, string text, string? caption, uint type);
+    [LibraryImport("user32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int MessageBoxW(nint window, string text, string? caption, uint type);
 
-    [LibraryImport("user32.dll", EntryPoint = "SendMessageW", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial nint SendMessage(nint window, uint message, nint wParam, string lParam);
-
-    [LibraryImport("user32.dll", EntryPoint = "SendMessageW", StringMarshalling = StringMarshalling.Utf16)]
-    private static unsafe partial nint SendMessage(nint window, uint message, nint wParam, char* lParam);
-
-    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
-    private static partial nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial nint SendMessageTimeoutW(nint window, uint message, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -80,26 +74,36 @@ internal static partial class Win32
 
         private T GetCached<T>(ref T? value, Func<nint, T> getter) => value ??= getter(handle);
 
-        private bool HasStyle(int flags) => (GetCached(ref style, handle => GetWindowLongPtr(handle, -16/*GWL_STYLE*/)) & flags) == flags;
+        private bool HasStyle(int flags) => (GetCached(ref style, handle => GetWindowLongW(handle, -16 /* GWL_STYLE */)) & flags) == flags;
 
-        public unsafe string ClassName => GetCached(ref className, handle => GetString(handle, GetClassName));
+        public unsafe string ClassName => GetCached(ref className, handle => GetString(handle, GetClassNameW));
 
-        public bool IsPassword => HasStyle(0x00000020/*ES_PASSWORD*/);
+        public bool IsPassword => HasStyle(0x00000020 /* ES_PASSWORD */);
 
-        public bool IsVisible => HasStyle(0x10000000/*WS_VISIBLE*/);
+        public bool IsVisible => HasStyle(0x10000000 /* WS_VISIBLE */);
 
         public unsafe string Text
         {
-            get => GetCached(ref text, handle => GetString(handle, (window, buffer, length) => (int)SendMessage(window, 0x000D/*WM_GETTEXT*/, length, buffer)));
-            set => SendMessage(handle, 0x000C/*WM_SETTEXT*/, 0, text = value);
+            get => GetCached(ref text, handle => GetString(handle, (window, buffer, length) => (int)SendMessage(window, 0x000D /* WM_GETTEXT */, length, (nint)buffer)));
+            set
+            {
+                fixed (char* chars = value)
+                {
+                    if (SendMessage(handle, 0x000C /* WM_SETTEXT */, 0, (nint)chars) is not 1)
+                    {
+                        throw new InvalidOperationException();
+                    }
+                }
+                text = value;
+            }
         }
 
-        public void Click() => SendMessage(handle, 0x00F5/*BM_CLICK*/, 0, 0);
+        public void Click() => SendMessage(handle, 0x00F5 /* BM_CLICK */, 0, 0);
 
         public IEnumerable<NativeWindow> EnumerateChildren(string? className = null)
         {
             nint childHandle = 0;
-            while ((childHandle = FindWindowEx(handle, childHandle, className, null)) is not 0)
+            while ((childHandle = FindWindowExW(handle, childHandle, className, null)) is not 0)
             {
                 yield return new(childHandle);
             }
@@ -121,6 +125,8 @@ internal static partial class Win32
         return new string(buffer, 0, length);
     }
 
+    private static nint SendMessage(nint window, uint message, nint wParam, nint lParam) => SendMessageTimeoutW(window, message, wParam, lParam, flags: 0x0020 /* SMTO_ERRORONEXIT */, timeout: 5000, out nint result) is not 0 ? result : throw new Win32Exception(Marshal.GetLastPInvokeError() switch { 0 => 31 /* ERROR_GEN_FAILURE */, int error => error });
+
     public static IEnumerable<NativeWindow> EnumerateWindows(this ProcessThread thread)
     {
         List<nint> handles = [];
@@ -131,13 +137,9 @@ internal static partial class Win32
         }
     }
 
-    public static unsafe bool IsControlKeyPressed()
-    {
-        byte* keyState = stackalloc byte[256];
-        return GetKeyboardState(keyState) && (keyState[0x11/*VK_CONTROL*/] & 0x80) is not 0;
-    }
+    public static bool IsControlKeyPressed() => (GetAsyncKeyState(0x11 /* VK_CONTROL */) & 0x8000) is not 0;
 
     public static void SetForeground(this Process process) => SetForegroundWindow(process.MainWindowHandle);
 
-    public static void ShowError(string message) => MessageBox(0, message, "Vivendi Launcher", 0x00010010/*MB_OK|MB_ICONERROR|MB_SETFOREGROUND*/);
+    public static void ShowError(string message) => MessageBoxW(0, message, "Vivendi Launcher", 0x00010010 /* MB_OK | MB_ICONERROR | MB_SETFOREGROUND */);
 }

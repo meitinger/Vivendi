@@ -20,7 +20,7 @@ using System.Diagnostics;
 
 namespace AufBauWerk.Vivendi.Launcher;
 
-internal static partial class AutoLogon
+internal static partial class Vivendi
 {
     private const string ButtonClassNamePrefix = "WindowsForms10.Button";
     private const string EditClassNamePrefix = "WindowsForms10.Edit";
@@ -28,9 +28,9 @@ internal static partial class AutoLogon
     private const string LoginWindowText = "Login";
     private const string OKWindowText = "OK";
 
-    private record Controls(Win32.NativeWindow UserNameEdit, Win32.NativeWindow PasswordEdit, Win32.NativeWindow OkButton);
+    public record LoginControls(Win32.NativeWindow UserNameEdit, Win32.NativeWindow PasswordEdit, Win32.NativeWindow OkButton);
 
-    private static IEnumerable<Controls> FindControls(Win32.NativeWindow parentWindow, string classSuffix)
+    private static IEnumerable<LoginControls> FindLoginControls(Win32.NativeWindow parentWindow, string classSuffix)
     {
         Win32.NativeWindow? userNameEdit = parentWindow
             .EnumerateChildren(className: EditClassNamePrefix + classSuffix)
@@ -47,12 +47,12 @@ internal static partial class AutoLogon
         }
     }
 
-    public static async Task SignInAsync(this Process vivendi, Credential credential, CancellationToken cancellationToken)
+    public static async Task<LoginControls> GetLoginControlsAsync(this Process vivendi, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         while (true)
         {
-            Controls? controls = vivendi
+            LoginControls? controls = vivendi
                 .Threads
                 .Cast<ProcessThread>()
                 .SelectMany(thread => thread
@@ -64,16 +64,10 @@ internal static partial class AutoLogon
                     .SelectMany(window => window
                         .EnumerateChildren(className: window.ClassName)
                         .Where(window => window.IsVisible)
-                        .SelectMany(firstChild => FindControls(firstChild, window.ClassName[FormsClassNamePrexix.Length..])))
+                        .SelectMany(firstChild => FindLoginControls(firstChild, window.ClassName[FormsClassNamePrexix.Length..])))
                 )
                 .FirstOrDefault();
-            if (controls is not null)
-            {
-                controls.UserNameEdit.Text = credential.UserName;
-                controls.PasswordEdit.Text = credential.Password;
-                controls.OkButton.Click();
-                break;
-            }
+            if (controls is not null) { return controls; }
             await Task.Delay(millisecondsDelay: 100, cancellationToken);
         }
     }

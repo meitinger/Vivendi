@@ -20,6 +20,7 @@ using System.Text.Json.Serialization;
 
 namespace AufBauWerk.Vivendi.Launcher;
 
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(Credential))]
 [JsonSerializable(typeof(Result))]
 internal partial class SerializerContext : JsonSerializerContext { }
