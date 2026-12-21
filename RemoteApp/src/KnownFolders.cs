@@ -32,8 +32,8 @@ internal static partial class KnownFolders
         NO_PACKAGE_REDIRECTION = 0x00010000,
     }
 
-    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int SHGetKnownFolderPath(in Guid id, KF_FLAG flags, nint token, out string? path);
+    [LibraryImport("shell32.dll")]
+    private static partial int SHGetKnownFolderPath(in Guid id, KF_FLAG flags, nint token, ref nint path);
 
     #endregion
 
@@ -53,13 +53,22 @@ internal static partial class KnownFolders
         foreach (Guid knownFolderId in AllowedIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
             string? path;
-            try { Marshal.ThrowExceptionForHR(SHGetKnownFolderPath(knownFolderId, KF_FLAG.DONT_VERIFY | KF_FLAG.NO_ALIAS | KF_FLAG.NO_PACKAGE_REDIRECTION, 0, out path)); }
+            nint pathPtr = 0;
+            try
+            {
+                // NOTE: The returned pointer must always be freed according to documentation.
+                Marshal.ThrowExceptionForHR(SHGetKnownFolderPath(knownFolderId, KF_FLAG.DONT_VERIFY | KF_FLAG.NO_ALIAS | KF_FLAG.NO_PACKAGE_REDIRECTION, 0, ref pathPtr));
+                path = Marshal.PtrToStringUni(pathPtr);
+            }
             catch (Exception ex)
             {
                 Console.Error.WriteLine(ex);
                 continue;
             }
+            finally { Marshal.FreeCoTaskMem(pathPtr); }
+
             if (path is null || !Path.IsPathFullyQualified(path))
             {
                 continue;

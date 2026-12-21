@@ -86,6 +86,8 @@ internal partial class Progress : IDisposable
 
     private async Task PollCancellation()
     {
+        // NOTE: Polling occurs on an MTA ThreadPool thread.
+        //       Disposal must wait for polling to finish.
         while (!_cts.IsCancellationRequested)
         {
             try { await Task.Delay(millisecondsDelay: 100, _cts.Token); }

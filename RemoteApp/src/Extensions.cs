@@ -61,9 +61,18 @@ internal static partial class Extensions
                 auth = await app.AcquireTokenAsync(useCache: false, cancellationToken);
                 continue;
             }
-            responseMsg.EnsureSuccessStatusCode();
-            Response? response = await responseMsg.Content.ReadFromJsonAsync(SerializerContext.Default.Response, cancellationToken);
-            return response ?? throw new InvalidDataException();
+            try { responseMsg.EnsureSuccessStatusCode(); }
+            catch (HttpRequestException ex)
+            {
+                // include additional text, if any
+                if (responseMsg.Content.Headers.ContentType?.MediaType != "text/plain") { throw; }
+                string message;
+                try { message = await responseMsg.Content.ReadAsStringAsync(cancellationToken); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch { throw ex; }
+                throw new HttpRequestException($"{ex.Message}\n{message}", null, ex.StatusCode);
+            }
+            return await responseMsg.Content.ReadFromJsonAsync(SerializerContext.Default.Response, cancellationToken) ?? throw new InvalidDataException();
         }
     }
 
